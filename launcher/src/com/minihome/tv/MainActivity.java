@@ -136,7 +136,8 @@ public class MainActivity extends Activity
     }
 
     /** 开机自愈: 注册假账号+每60秒周期同步。同步调度由系统框架开机后自行恢复,
-     *  不走广播、绕开 MIUI 对第三方开机广播的封锁; SyncStub 仅在开机15分钟窗口内拉起桌面 */
+     *  不走广播、绕开 MIUI 对第三方开机广播的封锁; SyncStub 每次开机只拉起一次桌面
+     *  (过 HealGate 闸门), 拉过之后绝不再抢前台 —— 否则会把正在播放的投屏/应用踢掉 */
     private void setupSyncSelfHeal() {
         try {
             android.accounts.AccountManager am = android.accounts.AccountManager.get(this);
@@ -1007,6 +1008,7 @@ public class MainActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        HealGate.seen(this);   // 向开机自愈闸门报到: 我已到前台, 本次开机不用再拉
         stopService(new Intent(this, TimerService.class));   // 回到桌面即结束计时
         HomeOwner.rehide(this);   // 从老系统返回后收回它, 下次开机不再被拉起
         mLastTouch = SystemClock.elapsedRealtime();

@@ -76,7 +76,7 @@ adb install -r -d TvHome.apk                       # -d 允许降级;同签名�
 装上第 4 步的 MiniHome 并把旧桌面 `pm hide` 后，开机直接进 MiniHome，广告载体整个消失。
 **反悔**：`adb install -r <你备份的新版桌面.apk> && adb shell pm unhide com.mitv.tvhome`。
 
-### 4. MiniHome 极简桌面（v5 壁纸版）
+### 4. MiniHome 极简桌面（v5.9 壁纸版）
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -98,6 +98,9 @@ adb install -r -d TvHome.apk                       # -d 允许降级;同签名�
 - **两张操作卡**：启动 Switch（直切 HDMI2）/ 开启有线电视（直切 TV 调谐器，无信号面板）
 - **焦点动效**：放大 1.06 + 橙色光圈 + 描边加粗，150ms；缩放作用在内层卡片上防越界裁剪；网格↔卡片列手动四向导航（原生 beam 焦点搜索在这种布局会死胡同）
 - 天气走纯 HTTP（ip-api 定位失败兜底固定城市 + open-meteo，绕开 Android 5.1 证书问题），30 分钟重刷，失败不清空旧显示
+- **开机自愈每次开机只拉一次**（v5.9）：开机后把 MiniHome 送到前台靠的是「账号周期同步 + 闸门」——每次开机只放行一次
+  （按内核 `boot_id` 记账，桌面到了前台才算数），有媒体正在出声时不抢。早期版本没有这道闸门，开机 5 分钟内每分钟强拉一次，
+  把正在播放的投屏/应用全盖掉，看着就像「闪退」（见下文「闪退的真相」）
 
 构建（首次自动下载 SDK；电视不在线也能构建，图标用占位图）：
 
@@ -162,9 +165,14 @@ adb shell am start -n com.xiaomi.mitv.tvplayer/.ExternalSourceActivity \
 4. **开机广播全被自启动策略拦**：`BOOT_COMPLETED`、`MEDIA_MOUNTED` 都收不到（开机进程表里本包从未被拉起）。
 5. **破局：账号周期同步自愈**。Android 的同步调度由系统框架在开机后自行恢复，**不走广播、不受 MIUI 自启动管制**：
    - 假账号（`AccountAuthenticator` stub）+ `SyncAdapter` + 空 `ContentProvider`，周期 60 秒
-   - 双条件把桌面拉到前台（任一命中）：内核开机计时 <5 分钟（快速开关机也算）；或墙钟打卡间隔 >3 分钟（长时间断电）
+   - 触发条件（任一命中）：内核开机计时 <5 分钟且**本次开机还没拉起过**（快速开关机也算）；或系统真休眠过
+     （休眠累计量突然变大，长时间断电也算）
+   - **每次开机只放行一次**（`HealGate` 闸门）：按内核 `boot_id` 记账，拉起后由桌面自己的 `onResume` 报到确认；
+     有媒体正在出声就不抢前台
    - 平时同步空转零打扰；每次 `install -r` 后还有 `MY_PACKAGE_REPLACED` 广播（这个能收到）自动把新桌面拉到前台
    - 副作用：系统账号列表里多一个不可见的 stub 账号
+   - **血的教训**：v5.8 的自愈没有「已拉起」记忆，开机 5 分钟内每 60 秒把桌面强拉一次到前台，把正在播放的投屏/应用全盖掉。
+     用户看到的就是「一开机打开什么都闪退」，一个多月后才查明是自己造成的——详见下文「闪退的真相」
 
 结果：**开机 →（旧桌面/信号源至多约 1 分钟）→ MiniHome 自动到前台**。旧桌面保持可见以便「老系统」磁贴直进，
 返回键即可退出。附赠逃生口：MiniHome 同时注册 `CATEGORY_LAUNCHER`，旧桌面的应用列表里永远能手动点开它。
@@ -174,15 +182,32 @@ adb shell am start -n com.xiaomi.mitv.tvplayer/.ExternalSourceActivity \
 - **adb server 会僵死**：ping 通但 `adb connect` 报 `No route to host` → `adb kill-server && adb start-server`
 - **`adb install` 长连接易断流假成功**：稳妥两步法 `adb push` + `pm install`；MIUI 的「安装确认」框卡住时
   adb 仍可用——`uiautomator dump` 拿坐标 + `input tap` 直接点掉（build.sh 已内置）
-- **每次重启会自动关闭 ADB 调试开关**：需到 设置→账号与安全 重开（系统行为，改不掉）
+- **每次重启会自动关闭 ADB 调试开关**：需到 设置→账号与安全 重开（系统行为，改不掉）。
+  要靠重启做验证，先约好「开机后重开 ADB」，否则取证断线
 - **别把 SDK 放 /tmp**：macOS 数天不访问即清空，构建环境一夜蒸发
+- **查「莫名闪退 / 被踢回桌面」先定性再归因**：`logcat -d -b crash` 是空的、`dumpsys dropbox` 没有崩溃、
+  `dmesg` 里没有 lowmemorykiller，而且进程一直活着 → 它是被别的 Activity 盖掉了。
+  看 `logcat -d -b events` 里的 `am_resume_activity`，被踢的那一刻是谁顶上来了，一目了然
 
-## 网盘类应用「闪退」的真相（以夸克 TV 版为例）
+## 「闪退」的真相：不是网盘的问题，是自建桌面的开机自愈在踢人
 
-现象：使用中时不时退回桌面。日志实锤**不是崩溃**——进程从不死亡、无 FATAL、无系统查杀；
-是 eskit 壳在内存耗尽时**主动关页自保**（退页前 Java 堆 GC 抖到 "1% free"、路由关闭、播放器释放）。
-1GB 内存的 2015 电视跑云端下发页面的重型应用，这是结构性矛盾。
-缓解：用完按返回彻底退出（立刻还 ~160MB）；闪退后再进秒开不丢登录态。
+现象：一开机打开什么都不到一分钟就退回桌面——投屏、夸克、任何应用都一样。排查时很容易被带偏：
+
+- crash 缓冲区全空、dropbox 零崩溃、无看门狗复位、dmesg 无低内存击杀 → 系统其实什么都没发生
+- 应用的进程一直活着 → 它没崩
+
+真相（系统事件日志逐秒可查）：桌面自己的账号同步自愈在**开机后 5 分钟窗口内每 60 秒把桌面强拉一次到前台**，
+盖掉了正在播放的界面。投屏接收端一失去前台就自行结束会话，其他应用只是被切到了后台。
+v5.9 起由 `HealGate` 闸门根治（每次开机只拉一次，有媒体出声不抢）。
+
+两条教训（都是踩出来的）：
+
+1. **「进程不死、没有任何崩溃记录」就是被别的 Activity 盖掉的典型特征。** 先看 `logcat -b events` 的
+   `am_resume_activity`，别急着归因于内存——日志里的内存紧张、GC 抖动只是被盖住之后的反应。
+2. 我们先后归因于「夸克内存紧张自保」和「视频 CDN 掐流」，两个结论都没有被证实，都是错的。
+   **改了桌面之后才冒出来的怪问题，先怀疑自己的改动。**
+
+网盘 TV 版（eskit 壳）在老电视上确实吃内存，用完按返回彻底退出是好习惯，但那是另一个量级的问题，不是这里的主角。
 
 ---
 
@@ -190,7 +215,9 @@ adb shell am start -n com.xiaomi.mitv.tvplayer/.ExternalSourceActivity \
 
 | 现象 | 真相 | 对策 |
 |---|---|---|
-| adb 连一会就 5555 拒绝 | 电视「假待机」（6095 端口还在），adbd 随待机关 | 遥控器按键唤醒即恢复；重启后 ADB 也自动恢复，无需重开开关 |
+| adb 连一会就 5555 拒绝 | 电视「假待机」（6095 端口还在），adbd 随待机关 | 遥控器按键唤醒即恢复。**重启不在此列**：MIUI 会关掉 ADB 开关，要人工重开 |
+| 一开机打开什么都「闪退」（投屏/应用不到一分钟退回自建桌面），没有任何崩溃日志 | 自建桌面的开机自愈在开机窗口内每次同步都把自己拉到前台，把播放器盖掉了；进程不死 | 「把自己拉到前台」的逻辑必须过 once-per-boot 闸门（v5.9 起 `HealGate`）；排查看 `logcat -b events` |
+| 裸 `am start -n com.mitv.tvhome/.MainActivity` 后老桌面崩 | 它的 `onNewIntent` 没做空值保护 | 用带 `ACTION_MAIN`+`CATEGORY_HOME` 的 intent，或走 MiniHome 的「老系统」磁贴 |
 | `pm disable-user` → SecurityException | MIUI 拒 shell 改 uid=1000 包 | `pm hide` / `pm unhide` |
 | `setprop persist.*` → could not set property | SELinux | 无解 |
 | 改电视 DNS（ndc/net.dns/静态IP） | 全部被 netd/IPv6 RA 压回 | 想断广告域名只能路由器侧；或直接去掉广告载体（第 3 步） |

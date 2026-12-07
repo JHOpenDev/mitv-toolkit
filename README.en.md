@@ -75,7 +75,7 @@ adb install -r -d TvHome.apk                       # -d allows downgrade; same-s
 With MiniHome from step 4 installed and the old launcher `pm hide`n, boot goes straight into MiniHome and the ad carrier is gone entirely.
 **Undo**: `adb install -r <your backed-up newer launcher.apk> && adb shell pm unhide com.mitv.tvhome`.
 
-### 4. MiniHome minimal launcher (v5 wallpaper edition)
+### 4. MiniHome minimal launcher (v5.9 wallpaper edition)
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -97,6 +97,7 @@ With MiniHome from step 4 installed and the old launcher `pm hide`n, boot goes s
 - **Two action cards**: Launch Switch (straight to HDMI2) / Cable TV on (straight to the TV tuner, no panel)
 - **Focus animation**: 1.06× zoom + orange glow + thicker outline, 150 ms; scaling applied to the inner card to avoid clipping; manual four-way navigation between grid and card column (native beam focus search dead-ends in this layout)
 - Weather over plain HTTP (ip-api geolocation with a fixed-city fallback + open-meteo, dodging Android 5.1 certificate issues), refreshed every 30 min, failures never blank the previous reading
+- **Boot self-healing pops once per boot** (v5.9): after boot, MiniHome brings itself to the foreground through "account periodic sync + a gate" — exactly once per boot (bookkeeping keyed on the kernel `boot_id`; it only counts once the launcher has actually reached the foreground), and never while media is playing. Earlier versions had no such gate: for the first 5 minutes after boot they forced the launcher forward every 60 s, covering whatever was casting or playing — which looks exactly like a "crash" (see "The truth about crashing" below)
 
 Build (first run auto-downloads the SDK; builds work offline too, icons become placeholders):
 
@@ -159,9 +160,11 @@ To make a third-party launcher replace the 2015 launcher at boot, this is the pa
 4. **All boot broadcasts are blocked by the auto-start policy**: neither `BOOT_COMPLETED` nor `MEDIA_MOUNTED` arrives (the package never appears in the boot process table).
 5. **Breakthrough: account periodic sync self-healing**. Android's sync scheduling is restored by the system framework itself after boot — **no broadcasts, not subject to MIUI's auto-start rules**:
    - Stub account (`AccountAuthenticator` stub) + `SyncAdapter` + empty `ContentProvider`, 60 s period
-   - Two conditions bring the launcher forward (either hits): kernel uptime <5 min (covers quick power cycles); or wall-clock gap since last check-in >3 min (long power-offs)
+   - Triggers (either hits): kernel uptime <5 min **and nothing has been brought forward yet this boot** (covers quick power cycles); or the system really slept (a sudden jump in accumulated sleep time — long power-offs count too)
+   - **Once per boot** (the `HealGate` gate): bookkeeping keyed on the kernel `boot_id`, confirmed by the launcher's own `onResume`; never steals the foreground while media is playing
    - Idle syncs are zero-disturbance; after every `install -r`, the `MY_PACKAGE_REPLACED` broadcast (this one *does* arrive) auto-brings the new launcher forward
    - Side effect: one invisible stub account in the system account list
+   - **Hard lesson**: the 5.8 self-heal had no memory of "already brought forward". For the first 5 minutes after boot it forced the launcher forward every 60 s, covering whatever was casting or playing. To the user that reads as "everything crashes right after boot" — and it took over a month to trace it back to our own change. See "The truth about crashing" below
 
 Result: **boot → (old launcher/input source for at most ~1 min) → MiniHome comes to the foreground automatically**. The old launcher stays visible so the "Old system" tile can jump straight in, and Back exits. Escape hatch included: MiniHome also registers `CATEGORY_LAUNCHER`, so it can always be opened manually from the old launcher's app list.
 
@@ -169,14 +172,25 @@ Result: **boot → (old launcher/input source for at most ~1 min) → MiniHome c
 
 - **The adb server wedges**: ping works but `adb connect` says `No route to host` → `adb kill-server && adb start-server`
 - **`adb install` long connections can silently fail while looking successful**: the safe two-step is `adb push` + `pm install`; when MIUI's install-confirm dialog is stuck, adb still works — `uiautomator dump` for coordinates + `input tap` to dismiss it (built into build.sh)
-- **Every reboot turns ADB debugging off**: re-enable it in Settings → Accounts & Security (system behavior, can't be changed)
+- **Every reboot turns ADB debugging off**: re-enable it in Settings → Accounts & Security (system behavior, can't be changed). If a verification depends on a reboot, agree up front that someone re-enables ADB afterwards — otherwise the evidence trail goes dead
 - **Don't put the SDK in /tmp**: macOS purges it after days of no access and your build environment evaporates overnight
+- **"Mystery crash / kicked back to the launcher": classify before you blame**. Empty `logcat -d -b crash`, no crashes in `dumpsys dropbox`, no lowmemorykiller in `dmesg`, and the process still alive → something covered it with another Activity. Read `am_resume_activity` in `logcat -d -b events`: whatever came to the foreground at that exact moment is the culprit
 
-## The truth about cloud-drive apps "crashing" (Quark TV as the example)
+## The truth about "crashing": not the cloud-drive app — our own launcher's boot self-heal was kicking things off
 
-Symptom: it drops back to the launcher every so often. Logs prove it's **not a crash** — the process never dies, no FATAL, no system kill; the eskit shell **closes pages on purpose to protect itself** when memory runs out (Java heap GC thrashing to "1% free" before the exit, routes closed, player released).
-A 2015 TV with 1 GB RAM running heavy server-delivered pages is a structural mismatch.
-Mitigation: exit fully with Back after use (instantly returns ~160 MB); re-entering after a "crash" is instant and keeps the login.
+Symptom: right after boot, everything you open drops back to the launcher within a minute — casting, Quark, any app. The trail is easy to misread:
+
+- crash buffer empty, zero crashes in dropbox, no watchdog reset, no lowmemorykiller in dmesg → nothing actually happened to the system
+- the app's process never dies → it didn't crash
+
+The truth (visible second by second in the system event log): the launcher's own account-sync self-heal was **forcing the launcher to the foreground every 60 s during the 5-minute window after boot**, covering whatever was playing. The cast receiver ends its session as soon as it loses the foreground; other apps were merely pushed to the background. Fixed in 5.9 by the `HealGate` once-per-boot gate.
+
+Two lessons (both learned the hard way):
+
+1. **"Process alive, no crash record" is the classic signature of being covered by another Activity.** Check `am_resume_activity` in `logcat -b events` first; don't jump to memory pressure — the memory pressure and GC thrashing in the logs are a reaction to being covered, not the cause.
+2. We first blamed "Quark's self-protection under memory pressure", then "the video CDN cutting the stream". Neither was ever confirmed; both were wrong. **When something weird starts right after you changed the launcher, suspect your own change first.**
+
+Cloud-drive TV apps (the eskit shell) really are heavy on an old TV's RAM, and exiting fully with Back after use is a good habit — but that is a problem of a different order, not the subject here.
 
 ---
 
@@ -184,7 +198,9 @@ Mitigation: exit fully with Back after use (instantly returns ~160 MB); re-enter
 
 | Symptom | Truth | Workaround |
 |---|---|---|
-| adb refuses port 5555 after a while | TV "fake standby" (port 6095 still up), adbd dies with standby | Any remote key wakes it; adb also recovers after a reboot without re-toggling |
+| adb refuses port 5555 after a while | TV "fake standby" (port 6095 still up), adbd dies with standby | Any remote key wakes it. **A reboot is different**: MIUI turns the ADB switch off, someone must re-enable it |
+| Everything "crashes" right after boot (casting/apps drop back to the custom launcher within a minute), no crash logs at all | The launcher's boot self-heal brings itself to the foreground on every sync inside the boot window, covering the player; the process never dies | Any "bring myself to the foreground" logic must pass a once-per-boot gate (`HealGate` since 5.9); diagnose with `logcat -b events` |
+| Old launcher crashes after a bare `am start -n com.mitv.tvhome/.MainActivity` | Its `onNewIntent` has no null guard | Use an intent with `ACTION_MAIN`+`CATEGORY_HOME`, or go through MiniHome's "Old system" tile |
 | `pm disable-user` → SecurityException | MIUI refuses shell changes to uid=1000 packages | `pm hide` / `pm unhide` |
 | `setprop persist.*` → could not set property | SELinux | No fix |
 | Changing TV DNS (ndc/net.dns/static IP) | All overridden by netd/IPv6 RA | Ad-domain blocking only works router-side; or remove the ad carrier (step 3) |
