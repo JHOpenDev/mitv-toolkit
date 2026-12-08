@@ -75,7 +75,7 @@ adb install -r -d TvHome.apk                       # -d allows downgrade; same-s
 With MiniHome from step 4 installed and the old launcher `pm hide`n, boot goes straight into MiniHome and the ad carrier is gone entirely.
 **Undo**: `adb install -r <your backed-up newer launcher.apk> && adb shell pm unhide com.mitv.tvhome`.
 
-### 4. MiniHome minimal launcher (v5.9 wallpaper edition)
+### 4. MiniHome minimal launcher (v5.10 wallpaper edition)
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -92,7 +92,9 @@ With MiniHome from step 4 installed and the old launcher `pm hide`n, boot goes s
 ```
 
 - Pure Android framework code, zero dependencies; all classes are top-level (the d8 compiler has an NPE bug with inner/anonymous classes)
-- **Wallpaper**: photos from USB/local album as the base (rotated by "day + boot count" — a new photo each boot), a 3-layer gradient skin keeps text readable; falls back to the local photo pool on decode failure, with a 30 s self-healing patrol (safe even when storage isn't ready early in boot)
+- **Wallpaper**: photos from USB/local album as the base (rotated by "day + boot count" — a new photo each boot), a 3-layer gradient skin keeps text readable; falls back to the local photo pool on decode failure, with a 30 s self-healing patrol (safe even when storage isn't ready early in boot). Wallpaper changes never flash: the previous photo is cached and shown on the first frame, the new one cross-fades over it
+- **Fixed tiles**: "Old system" + "TV settings" dashed tiles keep a narrow fixed width and can't be hidden or reordered; MIUI's TV settings expose no LAUNCHER intent (invisible to the app wall), so the tile launches it by explicit component
+- **Uniform icons**: every tile icon renders in the same 96px box (fit-center), so nothing looks bigger or smaller
 - **App wall**: `queryIntentActivities` auto-scans all launchable apps (real icons + names, sorted), 4-column grid; long-OK pops up "move up/down/hide/manage", order and hidden list live in SharedPreferences; long-pressing the "Old system" tile opens the hidden-apps panel for restores
 - **Two action cards**: Launch Switch (straight to HDMI2) / Cable TV on (straight to the TV tuner, no panel)
 - **Focus animation**: 1.06× zoom + orange glow + thicker outline, 150 ms; scaling applied to the inner card to avoid clipping; manual four-way navigation between grid and card column (native beam focus search dead-ends in this layout)

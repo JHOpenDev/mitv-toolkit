@@ -61,6 +61,7 @@ public class MainActivity extends Activity
 
     private FrameLayout mRoot;
     private ImageView mWall;
+    private ImageView mWall2;   // 换壁纸时的覆盖层: 新图在上面淡入, 避免清空旧图闪屏
     private LinearLayout mGridHost;
     private TextView mWeather;
     private LinearLayout mQuick;
@@ -91,6 +92,21 @@ public class MainActivity extends Activity
         mWall = new ImageView(this);
         mWall.setScaleType(ImageView.ScaleType.CENTER_CROP);
         mRoot.addView(mWall, new FrameLayout.LayoutParams(-1, -1));
+
+        // 上次壁纸缓存先行上屏(同步小文件解码), 起步就有壁纸; 新图解码后交叉淡入替换
+        Bitmap cachedWall = null;
+        try {
+            cachedWall = BitmapFactory.decodeFile(
+                    new java.io.File(getFilesDir(), "wall_cache.jpg").getAbsolutePath());
+        } catch (Throwable t) {
+            cachedWall = null;
+        }
+        if (cachedWall != null) mWall.setImageBitmap(cachedWall);
+
+        mWall2 = new ImageView(this);
+        mWall2.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mWall2.setAlpha(0f);
+        mRoot.addView(mWall2, new FrameLayout.LayoutParams(-1, -1));
 
         // 蒙皮三层: 全屏压暗底(花哨照片统一退后) + 顶部渐隐 + 底部渐显
         View scrimBase = new View(this);
@@ -221,9 +237,12 @@ public class MainActivity extends Activity
         right.setPadding(44, 0, 6, 10);
 
         right.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1f));
-        right.addView(buildActionCard(R.drawable.ic_switch, "启动 Switch", "HDMI2 · 一键直切", "act:24"),
-                new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(-1, -2);
+        // 卡片固定窄宽右对齐: 整列权重再收会挤掉应用墙, 所以只缩短卡片本身
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(560, -2);
+        p1.gravity = Gravity.RIGHT;
+        right.addView(buildActionCard(R.drawable.ic_switch, "启动 Switch", "HDMI2 · 一键直切", "act:24"), p1);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(560, -2);
+        p2.gravity = Gravity.RIGHT;
         p2.topMargin = 16;
         right.addView(buildActionCard(R.drawable.ic_cable, "开启有线电视", "一键直切 · 无信号面板", "act:25"), p2);
         body.addView(right, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -409,7 +428,8 @@ public class MainActivity extends Activity
             row = new LinearLayout(this);
             mGridHost.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
-        row.addView(buildLegacyTile(), tileLp());
+        row.addView(buildSettingsTile(), legacyLp());
+        row.addView(buildLegacyTile(), legacyLp());
 
         for (int i = 0; i < mCards.size(); i++) mFocusables.add(mCards.get(i));
         if (mFocusPos >= mHolders.size()) {
@@ -420,6 +440,20 @@ public class MainActivity extends Activity
 
     private static LinearLayout.LayoutParams tileLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.leftMargin = 6;
+        lp.rightMargin = 6;
+        lp.bottomMargin = 12;
+        return lp;
+    }
+
+    /** 固定磁贴(老系统/电视设置): 虚线样式, 不可隐藏排序 */
+    private static boolean fixedTile(String t) {
+        return "legacy:".equals(t) || "settings:".equals(t);
+    }
+
+    /** 老系统磁贴固定窄宽(约一个标准磁贴), 不随行内应用数量被拉宽 */
+    private static LinearLayout.LayoutParams legacyLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(280, -2);
         lp.leftMargin = 6;
         lp.rightMargin = 6;
         lp.bottomMargin = 12;
@@ -461,10 +495,28 @@ public class MainActivity extends Activity
 
         ImageView ic = new ImageView(this);
         if (a.icon != null) ic.setImageDrawable(a.icon);
-        ic.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        inner.addView(ic, new LinearLayout.LayoutParams(104, 58));
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);   // 统一 96px 方框等比缩放, 大的小的一样大
+        inner.addView(ic, new LinearLayout.LayoutParams(96, 96));
 
         inner.addView(tileLabel(a.label));
+        return holder;
+    }
+
+    /** 电视设置固定磁贴: MIUI 设置没有 LAUNCHER 入口, 应用墙扫不到, 只能显式拉起 */
+    private View buildSettingsTile() {
+        FrameLayout holder = newFrame("settings:", true);
+        mHolders.add(holder);
+        mHolderTags.add("settings:");
+
+        LinearLayout inner = tileInner(true);
+        holder.addView(inner, new FrameLayout.LayoutParams(-1, -2));
+
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(android.R.drawable.ic_menu_preferences);
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        inner.addView(ic, new LinearLayout.LayoutParams(96, 96));
+
+        inner.addView(tileLabel("电视设置"));
         return holder;
     }
 
@@ -478,8 +530,8 @@ public class MainActivity extends Activity
 
         ImageView ic = new ImageView(this);
         ic.setImageResource(R.drawable.mitv_icn_apps);
-        ic.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        inner.addView(ic, new LinearLayout.LayoutParams(104, 58));
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        inner.addView(ic, new LinearLayout.LayoutParams(96, 96));
 
         inner.addView(tileLabel("老系统"));
         return holder;
@@ -592,7 +644,7 @@ public class MainActivity extends Activity
         }
         View inner = ((ViewGroup) v).getChildAt(0);
         if (t.startsWith("act:")) applyCardBg((LinearLayout) inner, has);
-        else applyTileBg((LinearLayout) inner, has, "legacy:".equals(t));
+        else applyTileBg((LinearLayout) inner, has, fixedTile(t));
         scaleHolder(v, has);
         applyGlow(v, has);
     }
@@ -611,6 +663,17 @@ public class MainActivity extends Activity
         }
         if (t.equals("legacy:")) {
             LegacyLauncher.open(this);
+            return;
+        }
+        if (t.equals("settings:")) {
+            try {
+                Intent it = new Intent();
+                it.setClassName("com.xiaomi.mitv.settings",
+                        "com.xiaomi.mitv.settings.entry.MainActivity");
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+            } catch (Throwable ignored) {   // 非MIUI系统没有这个组件
+            }
             return;
         }
         if (t.startsWith("act:")) {
@@ -634,7 +697,7 @@ public class MainActivity extends Activity
     public boolean onLongClick(View v) {
         String t = tagOf(v);
         if (t.startsWith("qa:") || t.startsWith("hid:") || t.startsWith("act:")) return false;
-        if (t.equals("legacy:")) {   // 老系统磁贴固定不可编辑, 长按当隐藏面板入口
+        if (t.equals("legacy:") || t.equals("settings:")) {   // 固定磁贴不可编辑, 长按当隐藏面板入口
             openPanel();
             return true;
         }
@@ -976,9 +1039,37 @@ public class MainActivity extends Activity
             if (b != null) b.recycle();
             return;
         }
+        if (mWall.getDrawable() == null) {   // 没有缓存兜底: 从背景色淡入
+            mWall.setImageBitmap(b);
+            mWall.setAlpha(0f);
+            mWall.animate().alpha(1f).setDuration(400).start();
+            return;
+        }
+        // 换壁纸: 新图盖在旧图上淡入, 旧图全程在屏, 不闪
+        mWall2.setImageBitmap(b);
+        mWall2.setAlpha(0f);
+        mWall2.animate().alpha(1f).setDuration(400).start();
+        mWall2.postDelayed(new WallSwap(this, b), 450);
+    }
+
+    /** WallSwap 回调: 淡入结束, 新图落到底层, 覆盖层清空 */
+    public void finishWallSwap(Bitmap b) {
+        if (b == null || isFinishing()) return;
         mWall.setImageBitmap(b);
-        mWall.setAlpha(0f);
-        mWall.animate().alpha(1f).setDuration(500).start();
+        mWall.setAlpha(1f);
+        mWall2.setImageDrawable(null);
+        mWall2.setAlpha(0f);
+    }
+
+    /** WallLoader 后台线程调用: 缩好的壁纸存缓存, 下次开机先行上屏 */
+    public void saveWallCache(Bitmap b) {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "wall_cache.jpg");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            b.compress(Bitmap.CompressFormat.JPEG, 85, out);
+            out.close();
+        } catch (Throwable t) {
+        }
     }
 
     public Bitmap decodeWall(String path) {

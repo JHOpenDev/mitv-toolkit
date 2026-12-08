@@ -67,7 +67,7 @@ rm -rf obj out build gen; mkdir -p obj out build gen
 $BT/aapt2 compile --dir res -o build/res.zip
 $BT/aapt2 link -I "$JAR" --manifest AndroidManifest.xml \
   --min-sdk-version 21 --target-sdk-version 22 \
-  --version-code 50 --version-name 5.9 \
+  --version-code 55 --version-name 5.10.3 \
   --java gen -o build/app.unsigned.apk build/res.zip
 javac --release 8 -cp "$JAR" -d obj \
   gen/com/minihome/tv/R.java src/com/minihome/tv/*.java
@@ -114,7 +114,7 @@ except Exception: pass" | head -1)
   done
   for w in 1 2 3 4 5; do
     sleep 3
-    adb -s "$TV_IP:5555" shell "dumpsys package com.minihome.tv | grep -m1 versionCode" | grep -q "versionCode=50" && break
+    adb -s "$TV_IP:5555" shell "dumpsys package com.minihome.tv | grep -m1 versionCode" | grep -q "versionCode=55" && break
   done
   adb -s "$TV_IP:5555" shell "rm /data/local/tmp/minihome.apk" >/dev/null 2>&1
   adb -s "$TV_IP:5555" shell "am start -n com.minihome.tv/.MainActivity" >/dev/null 2>&1

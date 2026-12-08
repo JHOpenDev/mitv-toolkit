@@ -42,5 +42,6 @@ public class WallLoader extends Thread {
             }
         }
         act.runOnUiThread(new WallApply(act, bmp));
+        if (bmp != null) act.saveWallCache(bmp);   // 后台线程顺手存缓存, 下次开机先行上屏
     }
 }
